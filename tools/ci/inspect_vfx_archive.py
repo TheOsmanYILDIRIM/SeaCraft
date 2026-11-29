@@ -56,6 +56,8 @@ def inspect(source: Path, output: Path) -> dict:
                 row["json_kind"] = type(parsed).__name__
                 if isinstance(parsed, dict):
                     row["json_keys"] = sorted(parsed)
+                    if path.name == "manifest.json" and len(data) <= 65536:
+                        (output / "source_manifest.json").write_bytes(data)
             rows.append(row)
     if not thumbs:
         raise ValueError("VFX archive contains no inspectable images")
