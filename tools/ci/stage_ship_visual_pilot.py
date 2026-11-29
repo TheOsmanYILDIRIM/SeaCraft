@@ -10,6 +10,7 @@ import zipfile
 from pathlib import Path
 from PIL import Image, ImageDraw
 from io import BytesIO
+from stage_combat_vfx import stage_combat_vfx
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "src/presentation/ship/pilot_atlases"
@@ -149,6 +150,7 @@ def main():
     for ship in EXPECTED:
         if not (OUT / f"{ship}.png").is_file():
             raise ValueError(f"Missing approved runtime atlas: {ship}")
+    stage_combat_vfx(ROOT, EXPECTED, SOURCE_HEADING_OFFSET)
     if args.qa_dir:
         proof(args.qa_dir)
 

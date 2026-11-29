@@ -61,6 +61,7 @@ var _economy_runner: Prg05EconomyWorldRunner
 var _market_anchor: SectorAnchor
 var _mode_button: Button
 var _surface_sprite: Sprite2D
+var _combat_vfx: CombatVfxPresenter
 var _helm_stop: CombatFireButton
 var _helm_center: CombatFireButton
 var _destination_marker: Line2D
@@ -181,6 +182,7 @@ func _ready() -> void:
 	_setup_map_ui()
 	_setup_market_ui()
 	_setup_visual_pilot()
+	_setup_combat_vfx()
 	_setup_lan_ui()
 	_setup_mode_ui()
 	_setup_helm_ui()
@@ -196,6 +198,26 @@ var _pilot_water: Polygon2D
 var _pilot_water_enabled := false
 const APPROVED_SHIP_SKINS := {"SC-01": 86.0, "SC-02": 104.0, "SC-03": 132.0, "SC-04": 132.0, "SC-06": 144.0, "SC-08": 174.0}
 var _skin_selector: OptionButton
+
+
+func _setup_combat_vfx() -> void:
+	_combat_vfx = CombatVfxPresenter.new()
+	_combat_vfx.name = "CombatVfx"
+	add_child(_combat_vfx)
+	if not _combat_vfx.bind(_combat, _combat_sprite):
+		_combat_vfx.queue_free()
+		_combat_vfx = null
+
+
+func _combat_sprite(id: String) -> Sprite2D:
+	if id == FoundationSector.PLAYER:
+		return _surface_sprite if is_instance_valid(_surface_sprite) and _surface_sprite.is_visible_in_tree() else null
+	var marker: Node2D = _practice_marker if id == PRACTICE_TARGET else (_lan_marker if id == LAN_REMOTE_PLAYER_ID else null)
+	if is_instance_valid(marker):
+		for child in marker.get_children():
+			if child is Sprite2D:
+				return child as Sprite2D
+	return null
 
 
 func _setup_visual_pilot() -> void:
@@ -987,6 +1009,8 @@ func request_sector_transition(gate_id: String) -> Dictionary:
 		return result
 	_lan_route.clear()
 	_clear_helm_route(false)
+	if is_instance_valid(_combat_vfx):
+		_combat_vfx.clear_effects()
 	_ship_motor.global_position = _world.active().entity_position(FoundationSector.PLAYER)
 	_ship_motor.cancel_target()
 	_build_sector_geometry(_world.active())
