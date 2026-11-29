@@ -2,6 +2,10 @@
 
 **2026-11-28 — Mobil/offline/LAN ilk oynanabilir sürüm ve paralel geliştirme revizyonu.** Bu üst bölüm, 2026-11-24 PLAY-01…10 seri yürütme sırasını ve tek aktif geliştirme kısıtını geçersiz kılar. PLAY kimlikleri tarihsel kanıtlarla bağlantı için korunur; mevcut kod, test, save/network sözleşmesi ve onaylanmış asset kaynakları silinmez. Bu revizyon planlamadır, yeni runtime kodu veya cihaz kabulü değildir.
 
+### Toplu GPT Image üretim kuralı — 2026-11-29
+
+Ayrı görseller istenen toplu üretim promptlarında alıcı ajan, ana promptu tekil ve kendi başına yeterli promptlara bölmeli; her görsel için GPT Image'a ayrı çağrı yapmalı ve çağrı başına yalnız bir görsel istemelidir. İlgili referansları ve ortak kalite kurallarını her çağrıya taşımalı, bağımsız çağrıları destekleniyorsa paralel yürütmeli, tüm istenen çıktıları doğrulamalıdır. Tek çağrıda çok sahne veya kolaj yasaktır; bilinçli spritesheet ve animasyon kare sayfaları istisnadır. Bu kural tüm SeaCraft görsel üretim gruplarında geçerlidir.
+
 ## 1. Ürün kapsamı ve temel eğlence
 
 SeaFight araştırması yalnız esin/katalog kaynağıdır. SeaCraft mobil öncelikli, offline-first ve isteğe bağlı host-authoritative LAN denizcilik sandbox RPG'sidir; MMO değildir. İlk hedef: küçük fakat gerçek oynanabilir yüzey dünyasında 30–60 dakikalık tekrar edilebilir oyun; ilk 15 dakikada hareket → savaş/av → loot → liman → satın alma/onarım → yeniden açılma. Miktarlar ve süreler ilk denge hipotezidir, ölçüme göre ayarlanır. Görevler dünyayı destekler, bütün oynanışı yönetmez.
