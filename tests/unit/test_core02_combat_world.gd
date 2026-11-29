@@ -367,3 +367,36 @@ func test_core02_detached_presentation_and_authority_gate() -> void:
 	var before := _state()
 	assert_true(world_objects.spawn(WorldObjectAuthority.CHEST, CHEST_ANCHOR, 1).is_empty())
 	assert_eq(_state(), before)
+
+
+func test_play03_harpoon_event_uses_authoritative_damage_and_stock() -> void:
+	_setup()
+	var events: Array[Dictionary] = []
+	combat.attack_resolved.connect(func(event: Dictionary) -> void: events.append(event))
+	_select(SHIP)
+	assert_false(_harpoon(SHIP)["accepted"])
+	assert_eq(events.size(), 0)
+	_select(MONSTER)
+	var result := _harpoon(MONSTER)
+	assert_true(result["accepted"])
+	assert_eq(events.size(), 1)
+	if events.size() == 1:
+		var event := events[0]
+		assert_true(event.is_read_only())
+		assert_true(DtoContract.is_primitive_safe(event))
+		assert_eq(event["kind"], CombatAuthority.HARPOON)
+		assert_eq(event["sequence_id"], result["sequence_id"])
+		assert_eq(event["attacker_id"], PLAYER)
+		assert_eq(event["target_id"], MONSTER)
+		assert_eq(event["profile_id"], harpoon_profile.stable_id)
+		assert_eq(Vector2(event["target_x"], event["target_y"]), sector.entity_position(MONSTER))
+		assert_eq(event["side"], 0)
+		assert_true(event["hit"])
+		assert_eq(event["damage"], 10.0)
+		assert_eq(event["damage"], result["applied_damage"])
+		assert_eq(event["remaining_hull"], 30.0)
+	assert_eq(loot.inventory_quantity(HARPOON_ITEM), 3)
+	var before := _state()
+	assert_eq(_harpoon(MONSTER)["reason"], "reloading")
+	assert_eq(events.size(), 1)
+	assert_eq(_state(), before)

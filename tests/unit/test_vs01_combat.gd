@@ -340,3 +340,55 @@ func test_shared_cooldown_across_sides() -> void:
 	assert_true(_fire(c)["accepted"])
 	assert_true(sector.move_entity(B, Vector2(0, -100)))
 	assert_eq(_fire(c)["reason"], "reloading")
+
+
+# PLAY-03: presentation consumes accepted attacks, not inferred hull changes.
+func test_play03_attack_event_hit_miss_absorbed_and_rejected() -> void:
+	for mode in ["hit", "miss", "absorbed"]:
+		var weapon := _weapon()
+		if mode == "miss":
+			weapon.accuracy = 0.0
+		c = _fixture(weapon, 50.0, 100.0 if mode == "absorbed" else 0.0)
+		var events: Array[Dictionary] = []
+		c.attack_resolved.connect(func(event: Dictionary) -> void: events.append(event))
+		var result := _fire(c)
+		assert_true(result["accepted"])
+		assert_eq(events.size(), 1)
+		if events.size() != 1:
+			continue
+		var event := events[0]
+		assert_true(event.is_read_only())
+		assert_true(DtoContract.is_primitive_safe(event))
+		assert_eq(event["kind"], CombatAuthority.FIRE)
+		assert_eq(event["sequence_id"], result["sequence_id"])
+		assert_eq(event["attacker_id"], A)
+		assert_eq(event["target_id"], B)
+		assert_eq(event["profile_id"], weapon.stable_id)
+		assert_eq(Vector2(event["origin_x"], event["origin_y"]), Vector2.ZERO)
+		assert_eq(Vector2(event["target_x"], event["target_y"]), Vector2(0, 100))
+		assert_eq(event["side"], ShipMotor.SIDE_STARBOARD)
+		assert_eq(event["hit"], mode != "miss")
+		assert_eq(event["damage"], result["applied_hull_damage"])
+		assert_eq(event["remaining_hull"], c.hull(B))
+		assert_false(event["destroyed"])
+		var before := c.snapshot_state()
+		assert_eq(_fire(c)["reason"], "reloading")
+		assert_eq(events.size(), 1)
+		assert_eq(c.snapshot_state(), before)
+
+
+func test_play03_lethal_event_survives_target_removal() -> void:
+	c = _fixture(_weapon(), 10.0)
+	var events: Array[Dictionary] = []
+	c.attack_resolved.connect(func(event: Dictionary) -> void: events.append(event))
+	c.ship_sunk.connect(func(id: String, _seq: int) -> void: sector.remove_entity(id))
+	var result := _fire(c)
+	assert_true(result["sunk"])
+	assert_eq(events.size(), 1)
+	if events.size() == 1:
+		assert_true(events[0]["destroyed"])
+		assert_eq(events[0]["damage"], 10.0)
+		assert_eq(events[0]["remaining_hull"], 0.0)
+		assert_eq(Vector2(events[0]["target_x"], events[0]["target_y"]), Vector2(0, 100))
+	assert_false(_fire(c)["accepted"])
+	assert_eq(events.size(), 1)

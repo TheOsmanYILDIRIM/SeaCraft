@@ -5,6 +5,9 @@ signal ship_sunk(entity_id: String, sequence_id: int)
 signal monster_defeated(entity_id: String, sequence_id: int)
 signal wreck_destroyed(entity_id: String, sequence_id: int)
 signal hull_damaged(target_entity_id: String, attacker_entity_id: String, amount: float, remaining_hull: float, sequence_id: int)
+# Local, transient read-only notification. Not part of persistence or the LAN wire contract.
+# Emitted only for accepted attacks, including misses and fully absorbed hits.
+signal attack_resolved(event: Dictionary)
 
 const FIRE := "fire_weapon"
 const HARPOON := "fire_harpoon"
@@ -1014,6 +1017,7 @@ func fire(attacker_id: String, heading: float, command: Dictionary) -> Dictionar
 		hull_damaged.emit(target_id, attacker_id, applied, float(result["remaining_hull"]), sequence)
 	if result["sunk"]:
 		ship_sunk.emit(target_id, sequence)
+	_emit_attack_resolved(FIRE, result, origin, origin + offset, side, hit, applied, bool(result["sunk"]))
 	return result
 
 
@@ -1082,7 +1086,25 @@ func harpoon(attacker_id: String, command: Dictionary) -> Dictionary:
 				monster_defeated.emit(target_id, _sequence)
 			TargetingService.WRECK:
 				wreck_destroyed.emit(target_id, _sequence)
+	_emit_attack_resolved(HARPOON, result, origin, target_position, 0, true, applied, bool(result["destroyed"]))
 	return result
+
+
+func _emit_attack_resolved(kind: String, result: Dictionary, origin: Vector2, destination: Vector2, side: int, hit: bool, damage: float, destroyed: bool) -> void:
+	if not attack_resolved.has_connections():
+		return
+	var event := {
+		"kind": kind, "sequence_id": int(result["sequence_id"]),
+		"attacker_id": str(result["attacker_id"]), "target_id": str(result["target_id"]),
+		"origin_x": origin.x, "origin_y": origin.y,
+		"target_x": destination.x, "target_y": destination.y,
+		"side": side, "hit": hit, "damage": damage, "destroyed": destroyed,
+		"remaining_hull": float(result["remaining_hull"]),
+		"profile_id": str(result.get("weapon_id", result.get("profile_id", ""))),
+		"ammo_id": str(result.get("ammo_id", "")),
+	}
+	event.make_read_only()
+	attack_resolved.emit(event)
 
 
 static func harpoon_intent(target_id: String) -> Dictionary:
