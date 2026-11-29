@@ -13,12 +13,18 @@ var _candidates: Array[String] = []
 var last_inspected := 0
 
 
-func acquire(sector: SectorRuntime, point: Vector2, radius: float, attacker: String, faction: String, roster: Dictionary) -> String:
+func acquire(sector: SectorRuntime, point: Vector2, radius: float, attacker: String, faction: String, roster: Dictionary,
+		weapon_kind: String = "", allowed: Callable = Callable()) -> String:
 	last_inspected = sector.spatial.query_radius(point, radius, _candidates)
 	var best := ""
 	var best_squared := INF
 	for id in _candidates:
 		if not rejection(sector, attacker, faction, id, roster).is_empty():
+			continue
+		var actor: CombatantState = roster[id]
+		if not weapon_kind.is_empty() and not weapon_rejection(weapon_kind, actor.target_class).is_empty():
+			continue
+		if allowed.is_valid() and not bool(allowed.call(id)):
 			continue
 		var squared := point.distance_squared_to(sector.entity_position(id))
 		if squared < best_squared or (squared == best_squared and id < best):

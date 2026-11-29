@@ -52,3 +52,33 @@ func test_combat_touch_and_fire_do_not_emit_world_move() -> void:
 	assert_eq(seen.size(), 1)
 	if seen.size() == 1:
 		assert_eq(seen[0]["type"], GameplayCommand.MOVE_TO_WORLD_POSITION)
+
+
+func test_moving_target_hit_on_touch_down_survives_release() -> void:
+	var view := SubViewport.new()
+	view.size = Vector2i(512, 384)
+	add_child_autofree(view)
+	var camera := CameraStub.new()
+	camera.name = "CameraStub"
+	view.add_child(camera)
+	var input := GameplayInputController.new()
+	input.camera_path = NodePath("../CameraStub")
+	view.add_child(input)
+	var state := {"target_present": true}
+	input.combat_target_at = func(_point: Vector2) -> String: return "entity.target" if state["target_present"] else ""
+	var seen: Array[Dictionary] = []
+	input.command_emitted.connect(func(command: Dictionary) -> void: seen.append(command))
+	var point := Vector2(100, 100)
+	view.push_input(_touch(point, true), true)
+	state["target_present"] = false
+	view.push_input(_touch(point, false), true)
+	assert_eq(seen.size(), 1)
+	if seen.size() == 1:
+		assert_eq(seen[0]["type"], CombatAuthority.SELECT)
+		assert_eq(seen[0]["target_id"], "entity.target")
+	seen.clear()
+	view.push_input(_touch(point, true), true)
+	view.push_input(_touch(point, false), true)
+	assert_eq(seen.size(), 1)
+	if seen.size() == 1:
+		assert_eq(seen[0]["type"], GameplayCommand.MOVE_TO_WORLD_POSITION)

@@ -135,3 +135,59 @@ func test_viewport_map_modal_blocks_world_and_releases_input() -> void:
 	if commands.size() == 1:
 		assert_eq(commands[0]["type"], GameplayCommand.MOVE_TO_WORLD_POSITION)
 	print("ACCEPTANCE_VIEWPORT_MAP_MODAL_OK")
+
+
+func test_viewport_monster_harpoon_and_restore() -> void:
+	var viewport := _viewport()
+	var scene := _boot(viewport)
+	await get_tree().process_frame
+	var motor := scene.get_node("ShipMotor") as ShipMotor
+	var camera := scene.get_node("GameplayCamera") as GameplayCamera
+	var combat: CombatAuthority = scene.get("_combat")
+	var npc: ShipMotor = scene.get("_npc_motor")
+	var monster := "entity.foundation_monster"
+	assert_not_null(combat)
+	if combat == null or scene.active_sector() == null:
+		return
+	assert_eq(motor.effective_max_forward_speed(), 120.0)
+	assert_eq(npc.effective_max_forward_speed(), 100.0)
+	assert_true(combat.is_alive(monster))
+	assert_true(combat.has_combatant("entity.outer_monster"))
+	assert_true(combat.hostile(FoundationSector.PLAYER, monster))
+	var point := camera.world_to_screen_position(scene.active_sector().entity_position(monster))
+	assert_false(scene._ui_captures_touch(point), "monster must be visible outside HUD")
+	_tap(viewport, point)
+	assert_eq(combat.locked_target(FoundationSector.PLAYER), monster)
+	assert_false(motor.has_target(), "monster tap is selection, not sailing")
+	var harpoon := scene.get("_harpoon_control") as Button
+	assert_false(harpoon.disabled)
+	var health := combat.hull(monster)
+	_tap(viewport, harpoon.get_global_rect().get_center())
+	assert_eq(combat.hull(monster), health, "out-of-range shot cannot damage")
+	# Drive a real water tap to an accessible point in harpoon range.
+	var approach := Vector2(76, -220)
+	var approach_screen := camera.world_to_screen_position(approach)
+	assert_false(scene._ui_captures_touch(approach_screen))
+	_tap(viewport, approach_screen)
+	assert_true(motor.has_target())
+	for frame in range(720):
+		if motor.global_position.distance_to(scene.active_sector().entity_position(monster)) < 300.0:
+			break
+		await get_tree().physics_frame
+	assert_lt(motor.global_position.distance_to(scene.active_sector().entity_position(monster)), 320.0)
+	_tap(viewport, harpoon.get_global_rect().get_center())
+	assert_lt(combat.hull(monster), health, "real GUI harpoon must reduce authoritative monster HP")
+	var damaged_health := combat.hull(monster)
+	scene.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	var saved := SaveService.new(_directory).load()
+	assert_eq(saved["status"], SaveService.OK_STATUS)
+	if saved["status"] != SaveService.OK_STATUS:
+		return
+	scene.free()
+	var resumed := _boot(viewport)
+	var resumed_combat: CombatAuthority = resumed.get("_combat")
+	assert_not_null(resumed.active_sector())
+	assert_not_null(resumed_combat)
+	if resumed_combat != null:
+		assert_eq(resumed_combat.hull(monster), damaged_health, "monster HP survives save/reload")
+	print("ACCEPTANCE_VIEWPORT_MONSTER_HARPOON_OK")

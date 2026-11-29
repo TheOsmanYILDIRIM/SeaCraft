@@ -23,6 +23,7 @@ var _world_input_blocked := false
 var _world_touch_indices: Dictionary = {}
 var _last_native_touch_ms := -100000
 var _android_mouse_touch_active := false
+var _pressed_combat_target := ""
 const SYNTHETIC_MOUSE_SUPPRESS_MS := 300
 
 
@@ -148,9 +149,9 @@ func _process_android_mouse_fallback(event: InputEvent) -> void:
 					ANDROID_TRACE.record("route", "mouse press owned by UI hit test")
 					return
 				_android_mouse_touch_active = true
-				_handle_touch_gestures(_touch.press(0, event.position))
+				_begin_touch(0, event.position)
 			elif _android_mouse_touch_active:
-				_handle_touch_gestures(_touch.release(0, event.position))
+				_end_touch(0, event.position)
 				_android_mouse_touch_active = false
 			return
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed:
@@ -211,6 +212,7 @@ func world_input_blocked() -> bool:
 func reset_touch() -> void:
 	ANDROID_TRACE.record("route", "touch state reset")
 	_touch.reset()
+	_pressed_combat_target = ""
 	_world_touch_indices.clear()
 	_android_mouse_touch_active = false
 
@@ -251,12 +253,25 @@ func _handle_screen_touch(event: InputEventScreenTouch) -> void:
 	if event.canceled:
 		reset_touch()
 		return
-	var gestures: Array[Dictionary]
 	if event.pressed:
-		gestures = _touch.press(event.index, event.position)
+		_begin_touch(event.index, event.position)
 	else:
-		gestures = _touch.release(event.index, event.position)
-	_handle_touch_gestures(gestures)
+		_end_touch(event.index, event.position)
+
+
+func _begin_touch(index: int, point: Vector2) -> void:
+	# The target can move (or the follow camera scroll) during a finger press.
+	# Keep the visible target hit at press time, but commit only a valid tap.
+	_pressed_combat_target = ""
+	if combat_target_at.is_valid():
+		var world: Vector2 = _camera.call("screen_to_world_position", point)
+		_pressed_combat_target = combat_target_at.call(world)
+	_handle_touch_gestures(_touch.press(index, point))
+
+
+func _end_touch(index: int, point: Vector2) -> void:
+	_handle_touch_gestures(_touch.release(index, point))
+	_pressed_combat_target = ""
 
 
 func _handle_screen_drag(event: InputEventScreenDrag) -> void:
@@ -269,6 +284,9 @@ func _handle_touch_gestures(gestures: Array[Dictionary]) -> void:
 	for gesture in gestures:
 		match str(gesture.get("kind", "")):
 			"tap":
+				if not _pressed_combat_target.is_empty():
+					_dispatch({"domain": COMMANDS.DOMAIN_GAMEPLAY, "type": CombatAuthority.SELECT, "target_id": _pressed_combat_target})
+					continue
 				_emit_pointer_command(
 					"touch",
 					Vector2(

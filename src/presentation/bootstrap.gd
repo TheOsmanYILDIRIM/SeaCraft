@@ -15,6 +15,17 @@ const PRACTICE_CANNON := preload("res://src/data/content/weapon_vs01_practice_ca
 const ROUND_AMMO_PROFILE := preload("res://src/data/content/ammo_core_round.tres")
 const EMBER_AMMO_PROFILE := preload("res://src/data/content/ammo_core_ember.tres")
 const HARPOON_PROFILE := preload("res://src/data/content/harpoon_core02_debug.tres")
+const MONSTER_DEF := preload("res://src/data/content/monster_core02_practice.tres")
+const MONSTER_SPAWNS := {
+	FoundationSector.ID: {"id": "entity.foundation_monster", "anchor": "anchor.foundation_monster",
+		"sector": preload("res://src/data/world/sector_foundation.tres"), "asset": "M01", "size": 70.0},
+	FoundationSector.OUTER_ID: {"id": "entity.outer_monster", "anchor": "anchor.outer_monster",
+		"sector": preload("res://src/data/world/sector_outer_reach.tres"), "asset": "M02", "size": 90.0},
+}
+# Device feedback: lower cruise speed, preserve acceleration, steering and
+# arrival geometry. Temporary playtest balance, not per-hull final stats.
+const PLAYTEST_PLAYER_SPEED := 120.0
+const PLAYTEST_NPC_SPEED := 100.0
 const PILOT_MARKET_ID := "market.haven.salvage"
 const PILOT_MARKET_ANCHOR := "anchor.haven_center"
 const PILOT_MARKET_RADIUS := 128.0
@@ -34,6 +45,8 @@ var _fleet_coordinator := FleetCoordinator.new(true)
 var _dock_authority := DockAuthority.new(true)
 var _practice_marker: Polygon2D
 var _target_ring: Line2D
+var _monster_marker: Node2D
+var _monster_ring: Line2D
 var _fire_control: CombatFireButton
 var _npc_motor: ShipMotor
 var _npc_brain: NpcBrain
@@ -128,6 +141,8 @@ func _ready() -> void:
 	if ContentManifest.current_hash().is_empty():
 		_block_boot({"status": "content_registry_unavailable"})
 		return
+	_ship_motor.movement_profile = _ship_motor.movement_profile.duplicate() as ShipMovementProfile
+	_ship_motor.movement_profile.max_forward_speed = PLAYTEST_PLAYER_SPEED
 	_world = SectorWorld.new(FoundationSector.graph(), _authority)
 	save_status = _save_service.load()
 	match save_status["status"]:
@@ -213,6 +228,8 @@ func _combat_sprite(id: String) -> Sprite2D:
 	if id == FoundationSector.PLAYER:
 		return _surface_sprite if is_instance_valid(_surface_sprite) and _surface_sprite.is_visible_in_tree() else null
 	var marker: Node2D = _practice_marker if id == PRACTICE_TARGET else (_lan_marker if id == LAN_REMOTE_PLAYER_ID else null)
+	if id == _active_monster_id():
+		marker = _monster_marker
 	if is_instance_valid(marker):
 		for child in marker.get_children():
 			if child is Sprite2D:
@@ -336,12 +353,16 @@ func _on_gameplay_command(command: Dictionary) -> void:
 				if result["accepted"]:
 					# The encounter stream belongs to the existing FND-06 checkpoint.
 					_save_service.mark_dirty()
+				else:
+					_weapon_rejection_feedback(_fire_control, "ATEŞ", str(result["reason"]))
 				_refresh_combat_indicator()
 				return
 			CombatAuthority.HARPOON:
 				var result := _combat.harpoon(FoundationSector.PLAYER, command)
 				if result["accepted"]:
 					_save_service.mark_dirty()
+				else:
+					_weapon_rejection_feedback(_harpoon_control, "ZIPKIN", str(result["reason"]))
 				_refresh_combat_indicator()
 				return
 			GameplayCommand.CANCEL:
@@ -481,6 +502,8 @@ func _setup_combat(sector: SectorRuntime) -> void:
 			return
 	else:
 		_relations.set_relation((PLAYER_SHIP_DEF as ShipDefinition).faction_id, (PRACTICE_SHIP_DEF as ShipDefinition).faction_id, FactionRelationResolver.HOSTILE)
+	if not _relations.set_relation((PLAYER_SHIP_DEF as ShipDefinition).faction_id, (MONSTER_DEF as MonsterDefinition).faction_id, FactionRelationResolver.HOSTILE):
+		return
 	if not _combat.bind_relation_resolver(_relations):
 		return
 	var cannon := PRACTICE_CANNON as WeaponDefinition
@@ -506,6 +529,8 @@ func _setup_combat(sector: SectorRuntime) -> void:
 
 	_npc_motor = ShipMotor.new()
 	_npc_motor.name = "Vs02NpcMotor"
+	_npc_motor.movement_profile = _ship_motor.movement_profile.duplicate() as ShipMovementProfile
+	_npc_motor.movement_profile.max_forward_speed = PLAYTEST_NPC_SPEED
 	_npc_motor.collision_layer = FoundationSector.SHIP_LAYER
 	_npc_motor.collision_mask = FoundationSector.COAST_LAYER
 	_npc_motor.process_physics_priority = -1
@@ -598,9 +623,24 @@ func _setup_combat(sector: SectorRuntime) -> void:
 	if not _combat.configure_defense(FoundationSector.PLAYER, 0.15, {}, 8.0, 8.0) or not _combat.configure_defense(PRACTICE_TARGET, 0.1, {CoreCombatRules.FIRE: -0.2}, 0.0, 6.0):
 		push_error("CORE combat defense setup failed")
 		return
+	# Existing saves have exactly the former two-actor roster. Restore them
+	# first; newer saves register their known authored monsters before restore.
+	var saved_monsters: Dictionary = {}
+	if _pending_combat.has("combat"):
+		for entry in _pending_combat["combat"].get("combatants", []):
+			if entry is Dictionary:
+				saved_monsters[str(entry.get("entity_id", ""))] = true
+	for spec: Dictionary in MONSTER_SPAWNS.values():
+		if saved_monsters.has(spec["id"]) and not _register_practice_monster(spec):
+			push_error("PLAY03 saved monster registration failed")
+			return
 	if _pending_combat.has("combat") and not _combat.restore_state(_pending_combat["combat"]):
 		push_error("CORE combat restore failed")
 		return
+	for spec: Dictionary in MONSTER_SPAWNS.values():
+		if not _combat.has_combatant(spec["id"]) and not _register_practice_monster(spec):
+			push_error("PLAY03 authored monster registration failed")
+			return
 	_bounty_bridge = Prg05BountyCombatBridge.new(_combat, _loot.inventory_state(), true)
 	if not _bounty_bridge.bind_bounty(PILOT_BOUNTY_ID, PRACTICE_TARGET):
 		push_error("PRG-05 pilot bounty binding failed")
@@ -688,6 +728,7 @@ func _setup_combat(sector: SectorRuntime) -> void:
 	_layout_fire_control()
 	_combat.hull_damaged.connect(_on_hull_damaged)
 	_combat.ship_sunk.connect(_on_ship_sunk)
+	_combat.monster_defeated.connect(_on_monster_defeated)
 	_refresh_npc_state()
 	_refresh_combat_indicator()
 
@@ -754,9 +795,31 @@ func _on_bounty_awarded(result: Dictionary) -> void:
 
 
 func _target_at(world_position: Vector2) -> String:
+	if _combat == null:
+		return ""
 	var zoom: float = $GameplayCamera.zoom.x
 	var radius := clampf(36.0 / maxf(zoom, 0.01), 24.0, 96.0)
-	return _combat.acquire(FoundationSector.PLAYER, world_position, radius)
+	var best := _combat.acquire(FoundationSector.PLAYER, world_position, radius)
+	var best_distance := world_position.distance_squared_to(active_sector().entity_position(best)) if not best.is_empty() else INF
+	# Pick against the actual rendered hull/monster atlas as well as its indexed
+	# center. Large sprite tips must not be mistaken for empty water.
+	var candidates: Array[String] = [PRACTICE_TARGET]
+	var monster_id := _active_monster_id()
+	if not monster_id.is_empty():
+		candidates.append(monster_id)
+	for id in candidates:
+		if not _combat.is_alive(id) or not _combat.hostile(FoundationSector.PLAYER, id):
+			continue
+		var sprite := _combat_sprite(id)
+		if not is_instance_valid(sprite) or not sprite.is_visible_in_tree():
+			continue
+		var local_padding := 12.0 / maxf(zoom * absf(sprite.global_scale.x), 0.01)
+		if sprite.get_rect().grow(local_padding).has_point(sprite.to_local(world_position)):
+			var distance := world_position.distance_squared_to(sprite.global_position)
+			if distance < best_distance:
+				best = id
+				best_distance = distance
+	return best
 
 
 func _layout_fire_control() -> void:
@@ -824,14 +887,50 @@ func _control_tree_captures_touch(node: Node, screen_position: Vector2) -> bool:
 
 
 func _on_fire_pressed() -> void:
-	var input: GameplayInputController = $InputController
-	input.emit_fire_intent(_combat.locked_target(FoundationSector.PLAYER))
+	_weapon_button_pressed(TargetingService.CANNON)
 
 
 func _on_harpoon_pressed() -> void:
+	_weapon_button_pressed(TargetingService.HARPOON)
+
+
+func _weapon_button_pressed(kind: String) -> void:
 	if _combat == null:
 		return
-	_on_gameplay_command(CombatAuthority.harpoon_intent(_combat.locked_target(FoundationSector.PLAYER)))
+	var target := _combat.locked_target(FoundationSector.PLAYER)
+	if target.is_empty() or not TargetingService.weapon_rejection(kind, _combat.target_class(target)).is_empty():
+		# A target under the temporary HUD can still be selected explicitly.
+		# The first press selects only; the next press fires at that lock.
+		var next := _combat.find_weapon_target(FoundationSector.PLAYER, kind)
+		var button := _fire_control if kind == TargetingService.CANNON else _harpoon_control
+		var label := "ATEŞ" if kind == TargetingService.CANNON else "ZIPKIN"
+		if not next.is_empty() and _combat.select(FoundationSector.PLAYER, next):
+			_refresh_combat_indicator()
+			_show_weapon_feedback(button, label, "HEDEF ✓")
+		else:
+			_show_weapon_feedback(button, label, "HEDEF YOK")
+		return
+	if kind == TargetingService.CANNON:
+		($InputController as GameplayInputController).emit_fire_intent(target)
+	else:
+		_on_gameplay_command(CombatAuthority.harpoon_intent(target))
+
+
+func _show_weapon_feedback(button: Button, label: String, message: String) -> void:
+	if not is_instance_valid(button):
+		return
+	var token := Time.get_ticks_usec()
+	button.set_meta("weapon_feedback", token)
+	button.text = message
+	await get_tree().create_timer(0.75).timeout
+	if is_instance_valid(button) and int(button.get_meta("weapon_feedback", -1)) == token:
+		button.text = label
+
+
+func _weapon_rejection_feedback(button: Button, label: String, reason: String) -> void:
+	var labels := {"out_of_range": "MENZİL", "invalid_arc": "BORDA", "reloading": "DOLUYOR",
+		"insufficient_resource": "CEPHANE", "safe_zone": "GÜVENLİ", "target_not_locked": "HEDEF YOK"}
+	_show_weapon_feedback(button, label, str(labels.get(reason, "HEDEF YOK")))
 
 
 func _on_hull_damaged(target_id: String, attacker_id: String, amount: float, _remaining_hull: float, sequence_id: int) -> void:
@@ -922,9 +1021,12 @@ func _refresh_combat_indicator() -> void:
 	var locked_id := _combat.locked_target(FoundationSector.PLAYER)
 	var locked := locked_id == PRACTICE_TARGET
 	_target_ring.visible = locked
-	_fire_control.disabled = locked_id.is_empty()
+	if is_instance_valid(_monster_ring):
+		_monster_ring.visible = locked_id == _active_monster_id() and not locked_id.is_empty()
+	# With no lock the existing weapon buttons offer explicit target selection.
+	_fire_control.disabled = not _combat.is_alive(FoundationSector.PLAYER)
 	if _harpoon_control != null:
-		_harpoon_control.disabled = locked_id.is_empty() or TargetingService.weapon_rejection(TargetingService.HARPOON, _combat.target_class(locked_id)) != ""
+		_harpoon_control.disabled = _fire_control.disabled
 
 
 func _block_boot(reason: Dictionary) -> void:
@@ -1040,6 +1142,57 @@ func _sync_sector_local_presentation() -> void:
 	else:
 		_practice_marker.hide()
 		_npc_presenter.hide()
+	_sync_monster_presentation()
+
+
+func _register_practice_monster(spec: Dictionary) -> bool:
+	return _combat.register_authored_monster(str(spec["id"]), MONSTER_DEF as MonsterDefinition,
+		spec["sector"] as SectorDefinition, str(spec["anchor"]))
+
+
+func _active_monster_id() -> String:
+	if active_sector() == null:
+		return ""
+	return str((MONSTER_SPAWNS.get(active_sector().sector_id, {}) as Dictionary).get("id", ""))
+
+
+func _sync_monster_presentation() -> void:
+	if is_instance_valid(_monster_marker):
+		_monster_marker.hide()
+		_monster_marker.queue_free()
+	_monster_marker = null
+	_monster_ring = null
+	var spec: Dictionary = MONSTER_SPAWNS.get(active_sector().sector_id, {})
+	var id := str(spec.get("id", ""))
+	if id.is_empty() or not _combat.is_alive(id):
+		return
+	_monster_marker = Node2D.new()
+	_monster_marker.name = "ActiveMonster"
+	_monster_marker.position = active_sector().entity_position(id)
+	_monster_marker.z_index = 1
+	_sector_geometry.add_child(_monster_marker)
+	if VISUAL_PILOT.mount_atlas(_monster_marker, str(spec["asset"]), float(spec["size"])) == null:
+		var marker := Polygon2D.new()
+		marker.polygon = PackedVector2Array([Vector2(-24, 0), Vector2(0, -18), Vector2(24, 0), Vector2(0, 18)])
+		marker.color = Color(0.4, 0.75, 0.55)
+		_monster_marker.add_child(marker)
+	_monster_ring = Line2D.new()
+	_monster_ring.width = 3.5
+	_monster_ring.default_color = Color(1.0, 0.9, 0.2)
+	for i in range(25):
+		_monster_ring.add_point(Vector2.from_angle(TAU * float(i) / 24.0) * float(spec["size"]) * 0.48)
+	_monster_marker.add_child(_monster_ring)
+	_monster_ring.visible = _combat.locked_target(FoundationSector.PLAYER) == id
+
+
+func _on_monster_defeated(id: String, sequence: int) -> void:
+	if id != _active_monster_id():
+		return
+	if is_instance_valid(_monster_marker):
+		_monster_marker.hide()
+	# Reuse the existing CORE-02 one-event authoritative reward contract.
+	_loot.grant_from_table(FoundationSector.PLAYER, "monster_defeat.%s.seq_%d" % [id, sequence], VS03_LOOT_TABLE as LootTable)
+	_save_service.mark_dirty()
 
 
 
@@ -1808,21 +1961,6 @@ func _build_sector_geometry(sector: SectorRuntime) -> void:
 		label.position = mode_anchor.position + Vector2(-65, -28)
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		geometry.add_child(label)
-	# Existing monster-territory anchors are visual QA only until actual
-	# monster entities are spawned by the authoritative encounter system.
-	var monster_anchor := sector.anchor("anchor.foundation_monster") if sector.sector_id == FoundationSector.ID else sector.anchor("anchor.outer_monster") if sector.sector_id == FoundationSector.OUTER_ID else null
-	if monster_anchor != null:
-		var preview := Node2D.new()
-		preview.name = "ApprovedMonsterPreview"
-		preview.position = monster_anchor.position
-		geometry.add_child(preview)
-		var monster_id := "M01" if sector.sector_id == FoundationSector.ID else "M02"
-		if VISUAL_PILOT.mount_atlas(preview, monster_id, 70.0 if monster_id == "M01" else 90.0) != null:
-			var preview_label := Label.new()
-			preview_label.text = monster_id + " · GÖRSEL TEST"
-			preview_label.position = Vector2(-65.0, 35.0)
-			preview_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			preview.add_child(preview_label)
 	for obstacle in sector.navigation.obstacle_rects():
 		_add_rectangle(geometry, obstacle, Color(0.23, 0.26, 0.23))
 		_add_coast(geometry, obstacle)
@@ -1914,4 +2052,16 @@ func _capture_entity_index(combat_state: Dictionary, npc_state: Dictionary, loot
 			"payload": {"content_refs": [(NPC_ROLE as NpcRoleProfile).stable_id]},
 		},
 	]
+	for spec: Dictionary in MONSTER_SPAWNS.values():
+		var id: String = spec["id"]
+		if not combatants.has(id):
+			return {}
+		var state: Dictionary = combatants[id]
+		records.append({
+			"instance_id": id, "definition_id": (MONSTER_DEF as MonsterDefinition).stable_id, "entity_kind": "monster",
+			"sector_id": str(state["sector_id"]), "position": state["position"].duplicate(true),
+			"motion": {"heading": 0.0, "vx": 0.0, "vy": 0.0},
+			"health": float(state["hull"]), "alive": float(state["hull"]) > 0.0,
+			"route": {}, "cooldowns": {}, "inventory": {}, "payload": {"content_refs": []},
+		})
 	return PersistentEntityIndex.build(records, registry)

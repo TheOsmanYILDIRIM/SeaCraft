@@ -173,7 +173,31 @@ func acquire(attacker_id: String, point: Vector2, radius: float) -> String:
 	var attacker: CombatantState = _roster.get(attacker_id)
 	if attacker == null or attacker.sunk() or not _sector.entity_position(attacker_id).is_finite():
 		return ""
-	return _targeting.acquire(_sector, point, radius, attacker_id, attacker.faction_id, _roster)
+	return _targeting.acquire(_sector, point, radius, attacker_id, attacker.faction_id, _roster, "", _target_allowed.bind(attacker_id))
+
+
+func _target_allowed(target_id: String, attacker_id: String) -> bool:
+	return _relations == null or hostile(attacker_id, target_id)
+
+
+# Explicit weapon-button fallback: select only a valid, nearby target of the
+# correct class. This does not fire, consume ammunition, or bypass authority.
+func find_weapon_target(attacker_id: String, weapon_kind: String) -> String:
+	var actor: CombatantState = _roster.get(attacker_id)
+	if actor == null or actor.sunk() or _sector == null:
+		return ""
+	var origin := _sector.entity_position(attacker_id)
+	if not origin.is_finite():
+		return ""
+	var reach := 0.0
+	if weapon_kind == TargetingService.CANNON and actor.battery != null:
+		reach = actor.battery.weapon.range_meters
+	elif weapon_kind == TargetingService.HARPOON and actor.harpoon != null:
+		reach = actor.harpoon.range_meters
+	if reach <= 0.0:
+		return ""
+	return _targeting.acquire(_sector, origin, minf(reach, SectorSpatialHash.MAX_RADIUS), attacker_id,
+		actor.faction_id, _roster, weapon_kind, _target_allowed.bind(attacker_id))
 
 
 func acquisition_inspected() -> int:
@@ -433,21 +457,44 @@ static func _point_blocks_segment(from: Vector2, to: Vector2, point: Vector2, co
 
 
 func register_monster(id: String, definition: MonsterDefinition, anchor_id: String) -> bool:
-	if definition == null or not definition.valid() or _sector == null or _roster.has(id) or not SectorIds.valid(id):
+	return _register_anchored_monster(id, definition, _sector, anchor_id, false)
+
+
+# Authored encounters must exist even when the player loads a different sector.
+# Restore still validates the exact roster; the bootstrap explicitly migrates
+# pre-encounter saves after restoring their existing actors.
+func register_authored_monster(id: String, definition: MonsterDefinition, authored_sector: SectorDefinition, anchor_id: String) -> bool:
+	if authored_sector == null or _sector == null:
+		return false
+	var runtime := _sector if authored_sector.stable_id == _sector.sector_id else SectorRuntime.build(authored_sector)
+	return _register_anchored_monster(id, definition, runtime, anchor_id, true)
+
+
+func _register_anchored_monster(id: String, definition: MonsterDefinition, runtime: SectorRuntime, anchor_id: String, allow_existing: bool) -> bool:
+	if definition == null or not definition.valid() or runtime == null or _roster.has(id) or not SectorIds.valid(id):
 		return false
 	var count := 0
 	for actor: CombatantState in _roster.values():
-		if actor.sector_id == _sector.sector_id and actor.target_class == TargetingService.MONSTER:
+		if actor.sector_id == runtime.sector_id and actor.target_class == TargetingService.MONSTER:
 			count += 1
 	if count >= MAX_MONSTERS_PER_SECTOR:
 		return false
-	var anchor := _sector.anchor(anchor_id)
-	if anchor == null or anchor.category != "monster_territory" or not _sector.navigation.accessible(anchor.position):
+	var anchor := runtime.anchor(anchor_id)
+	if anchor == null or anchor.category != "monster_territory" or not runtime.navigation.accessible(anchor.position):
 		return false
-	if not _sector.register_entity(id, anchor.position):
-		return false
-	if not register(id, definition.faction_id, definition.max_health, null, 0.0, 0.0, true, {}, 0, TargetingService.MONSTER):
-		_sector.remove_entity(id)
+	if runtime == _sector:
+		var existing := _sector.entity_position(id)
+		var added := not existing.is_finite()
+		if added:
+			if not _sector.register_entity(id, anchor.position):
+				return false
+		elif not allow_existing or not runtime.navigation.accessible(existing) or existing.distance_to(anchor.position) > definition.territory_radius:
+			return false
+		if not register(id, definition.faction_id, definition.max_health, null, 0.0, 0.0, true, {}, 0, TargetingService.MONSTER):
+			if added:
+				_sector.remove_entity(id)
+			return false
+	elif not register_dormant(id, definition.faction_id, definition.max_health, runtime.sector_id, anchor.position, TargetingService.MONSTER):
 		return false
 	var monster: CombatantState = _roster[id]
 	monster.resistances = definition.elemental_resistances.duplicate(true)
