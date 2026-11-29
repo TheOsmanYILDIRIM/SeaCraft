@@ -1,0 +1,32 @@
+name: PLAY-03 VFX source review
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'SeaCraft_VFX_Assets_V2.zip'
+      - 'tools/ci/inspect_vfx_archive.py'
+      - 'tools/ci/test_inspect_vfx_archive.py'
+      - '.github/workflows/vfx-source-review.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install image decoder
+        run: python -m pip install 'Pillow==11.3.0'
+      - name: Verify archive inspector
+        run: python tools/ci/test_inspect_vfx_archive.py
+      - name: Inspect actual approved VFX source
+        run: python tools/ci/inspect_vfx_archive.py SeaCraft_VFX_Assets_V2.zip vfx-review
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vfx-source-review
+          path: vfx-review
+          if-no-files-found: error
