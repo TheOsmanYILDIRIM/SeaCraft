@@ -168,7 +168,7 @@ func _run() -> void:
 					goal_started = i
 					# At reduced cruise speed, use route length and an explicit
 					# steering allowance, not the old 180-unit speed deadline.
-					var route := scene.active_sector().navigation.path(motor.global_position, goal)
+					var route: PackedVector2Array = scene.active_sector().navigation.path(motor.global_position, goal)
 					var length := 0.0
 					for leg in range(1, route.size()):
 						length += route[leg - 1].distance_to(route[leg])

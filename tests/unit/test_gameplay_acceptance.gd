@@ -241,5 +241,6 @@ func test_pre_monster_checkpoint_migrates_without_resetting_player() -> void:
 	assert_eq(restored.hull(FoundationSector.PLAYER), 100.0)
 	assert_lt((resumed.get_node("ShipMotor") as ShipMotor).global_position.distance_to(before_pos), 0.1)
 	var loot: LootAuthority = resumed.get("_loot")
-	assert_eq(loot.inventory_state().progression_snapshot(), inventory)
+	# Normalize the live DTO through the same JSON boundary as the loaded save.
+	assert_eq(JSON.parse_string(JSON.stringify(loot.inventory_state().progression_snapshot())), inventory)
 	print("ACCEPTANCE_PRE_MONSTER_SAVE_MIGRATION_OK")
