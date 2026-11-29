@@ -73,13 +73,15 @@ def stage_combat_vfx(root, approved_ships, direction_offsets):
                 for item in source_mounts["frames"][src]:
                     if item.get("kind") != "gun" or item.get("hidden", False):
                         continue
-                    if item.get("render_layer") not in ("front", "rear") or len(item["aligned"]) != 2:
+                    # The existing aligner draws legacy guns in front unless explicitly rear.
+                    layer = item.get("render_layer", "front")
+                    if layer not in ("front", "rear") or len(item["aligned"]) != 2:
                         raise ValueError(f"Invalid gun mount: {ship} {src}")
                     p, q = (point(v) for v in item["aligned"])
                     if math.dist(p, q) < 0.001:
                         raise ValueError(f"Zero gun direction: {ship} {src}")
                     guns.append({"p": [v / 1024 for v in p], "q": [v / 1024 for v in q],
-                                 "rear": item["render_layer"] == "rear"})
+                                 "rear": layer == "rear"})
                 frames.append(guns)
             mounts[ship] = frames
     manifest["gun_mounts"] = mounts
