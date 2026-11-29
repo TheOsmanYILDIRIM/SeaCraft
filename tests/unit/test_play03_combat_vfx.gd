@@ -53,3 +53,41 @@ func test_play03_atlas_frame_rects_and_sector_clear() -> void:
 		assert_eq(atlas["anchors"].size(), frames)
 	assert_true(manifest["gun_mounts"].has("SC-02"))
 	print("PLAY03_VFX_ATLAS_OK")
+
+
+func test_play03_authored_mount_resolves_from_actual_ship_atlas() -> void:
+	var sector := SectorRuntime.new()
+	sector.bounds = Rect2(-1000, -1000, 2000, 2000)
+	assert_true(sector.register_entity(A, Vector2.ZERO))
+	assert_true(sector.register_entity(B, Vector2(100, 0)))
+	var weapon := WeaponDefinition.new()
+	weapon.stable_id = CANNON
+	weapon.base_damage = 1.0
+	weapon.range_meters = 200.0
+	var combat := CombatAuthority.new(sector, SeedStreams.new(17), 1)
+	assert_true(combat.register(A, "faction.a", 100.0, weapon))
+	assert_true(combat.register(B, "faction.b", 100.0))
+	assert_true(combat.select(A, B))
+	var sprite := Sprite2D.new()
+	sprite.name = "SC-02"
+	sprite.texture = load("res://src/presentation/ship/pilot_atlases/SC-02.png") as Texture2D
+	sprite.hframes = 4
+	sprite.vframes = 2
+	sprite.frame = 0
+	sprite.scale = Vector2.ONE * (104.0 / (float(sprite.texture.get_width()) / 4.0))
+	add_child_autofree(sprite)
+	var presenter := CombatVfxPresenter.new()
+	add_child_autofree(presenter)
+	assert_true(presenter.bind(combat, func(id: String) -> Sprite2D: return sprite if id == A else null))
+	var mount := presenter._mount(sprite, Vector2(100, 0), Vector2.ZERO)
+	assert_false(mount.is_empty())
+	if not mount.is_empty():
+		assert_true((mount["position"] as Vector2).x > 0.0)
+		assert_true((mount["position"] as Vector2).length() < 52.0)
+		assert_false(mount["rear"])
+	assert_true(combat.fire(A, -PI / 2.0, CombatAuthority.fire_intent(B))["accepted"])
+	assert_eq(presenter.active_count(), 1)
+	assert_eq(presenter.active_mount_count(), 1)
+	presenter.clear_effects()
+	assert_eq(presenter.active_count(), 0)
+	print("PLAY03_VFX_AUTHORED_MOUNT_OK")

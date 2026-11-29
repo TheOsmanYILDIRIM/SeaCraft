@@ -8,6 +8,8 @@ on:
       - 'project.godot'
       - 'tools/ci/visual_player_*'
       - 'tools/ci/stage_ship_visual_pilot.py'
+      - 'tools/ci/stage_combat_vfx.py'
+      - 'SeaCraft_VFX_Assets_V2.zip'
       - '.github/workflows/visual-player-qa.yml'
 permissions:
   contents: read

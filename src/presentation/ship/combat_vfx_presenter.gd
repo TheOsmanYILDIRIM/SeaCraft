@@ -63,6 +63,14 @@ func active_count() -> int:
 	return _shots.size()
 
 
+func active_mount_count() -> int:
+	var count := 0
+	for shot: Dictionary in _shots:
+		if not (shot["mount"] as Dictionary).is_empty():
+			count += 1
+	return count
+
+
 func clear_effects() -> void:
 	_shots.clear()
 	set_process(false)
@@ -115,7 +123,7 @@ func _on_attack(event: Dictionary) -> void:
 	_last_sequence = sequence
 	var from := Vector2(event["origin_x"], event["origin_y"])
 	var target := Vector2(event["target_x"], event["target_y"])
-	var cannon := event["kind"] == CombatAuthority.FIRE
+	var cannon: bool = event["kind"] == CombatAuthority.FIRE
 	var hit := bool(event["hit"])
 	var attacker := _sprite(str(event["attacker_id"]))
 	var cell := _cell(attacker)

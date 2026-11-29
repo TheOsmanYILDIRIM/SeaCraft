@@ -27,6 +27,10 @@ var actions: Array[Dictionary] = []
 var samples: Array[Dictionary] = []
 var issues: Array[String] = []
 var started_tick := 0
+var vfx: CombatVfxPresenter
+var accepted_attacks := 0
+var vfx_frames := 0
+var mounted_vfx_frames := 0
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -64,6 +68,21 @@ func _run() -> void:
 	(scene.get_node("InputController") as GameplayInputController).command_emitted.connect(_command)
 	combat.hull_damaged.connect(_damage)
 	combat.ship_sunk.connect(_sunk)
+	combat.attack_resolved.connect(_attack)
+	vfx = scene.get("_combat_vfx") as CombatVfxPresenter
+	if not is_instance_valid(vfx) or not vfx.ready_for_effects():
+		issues.append("staged combat VFX unavailable")
+	# This existing cosmetic QA selector does not change gameplay state.
+	# Use the only currently bound gun-mount atlas in the duelist visual run.
+	if profile == "duelist":
+		var selector := scene.get_node_or_null("UI/ApprovedShipAppearance") as OptionButton
+		if selector != null:
+			for index in range(selector.item_count):
+				if selector.get_item_text(index) == "SC-02":
+					selector.select(index)
+					selector.item_selected.emit(index)
+					break
+		await process_frame
 	started_tick = combat.simulation_tick()
 	last_position = motor.global_position
 	var ticks := 1200 if profile in ["duelist", "reckless"] else 900
@@ -149,6 +168,10 @@ func _run() -> void:
 		issues.append("no delivered player commands")
 	if profile in ["duelist", "reckless"] and hits == 0:
 		issues.append("no player damage event observed")
+	if profile in ["duelist", "reckless"] and (accepted_attacks == 0 or vfx_frames == 0):
+		issues.append("no accepted attack with active VFX observed")
+	if profile == "duelist" and mounted_vfx_frames == 0:
+		issues.append("no authored mount VFX observed")
 	if profile in ["navigator", "edges", "explorer"] and arrived == 0:
 		issues.append("no completed route")
 	if combat.simulation_tick() - started_tick < ticks / 2:
@@ -156,6 +179,7 @@ func _run() -> void:
 	var report := {"profile": profile, "seed": seed, "physics_ticks": combat.simulation_tick() - started_tick,
 		"capture_fps": 5, "frames": captures, "commands": commands, "fire_intents": shots, "player_hits": hits,
 		"player_damage": damage, "sunk": sunk, "routes_arrived": arrived, "routes_requested": goal_index,
+		"accepted_attacks": accepted_attacks, "vfx_frames": vfx_frames, "mounted_vfx_frames": mounted_vfx_frames,
 		"path_length": path_length, "collision_samples": collisions, "issues": issues, "actions": actions, "samples": samples}
 	var file := FileAccess.open(out.path_join("trace.json"), FileAccess.WRITE)
 	if file == null:
@@ -177,6 +201,10 @@ func _command(command: Dictionary) -> void:
 	if command.get("type") == CombatAuthority.FIRE:
 		shots += 1
 	_note("delivered_command", command)
+
+func _attack(event: Dictionary) -> void:
+	accepted_attacks += 1
+	_note("accepted_attack", event)
 
 func _damage(target: String, attacker: String, amount: float, remaining: float, sequence: int) -> void:
 	_note("hull_damage", {"target": target, "attacker": attacker, "amount": amount, "remaining": remaining, "sequence": sequence})
@@ -252,9 +280,16 @@ func _capture() -> void:
 		issues.append("frame write failed")
 		return
 	var sprite := scene.get("_surface_sprite") as Sprite2D
+	var active := vfx.active_count() if is_instance_valid(vfx) else 0
+	var mounted := vfx.active_mount_count() if is_instance_valid(vfx) else 0
+	if active > 0:
+		vfx_frames += 1
+	if mounted > 0:
+		mounted_vfx_frames += 1
 	samples.append({"frame": captures, "tick": combat.simulation_tick(), "position": _xy(motor.global_position),
 		"velocity": _xy(motor.velocity), "heading": motor.rotation, "sprite_frame": sprite.frame if is_instance_valid(sprite) else -1,
 		"sprite_residual": sprite.global_rotation if is_instance_valid(sprite) else 0.0,
 		"npc_position": _xy(npc.global_position), "player_hull": combat.hull(PLAYER), "npc_hull": combat.hull(NPC),
-		"locked": combat.locked_target(PLAYER), "route_active": motor.has_target(), "collisions": motor.get_slide_collision_count()})
+		"locked": combat.locked_target(PLAYER), "route_active": motor.has_target(), "collisions": motor.get_slide_collision_count(),
+		"active_vfx": active, "mounted_vfx": mounted})
 	captures += 1
