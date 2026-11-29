@@ -175,6 +175,14 @@ func test_viewport_monster_harpoon_and_restore() -> void:
 			break
 		await get_tree().physics_frame
 	assert_lt(motor.global_position.distance_to(scene.active_sector().entity_position(monster)), 320.0)
+	# Explicit existing weapon-button fallback selects, but never fires on
+	# the same first touch, even with the native GUI input path.
+	var stop := scene.get_node("UI/Play01Stop") as Button
+	_tap(viewport, stop.get_global_rect().get_center())
+	assert_eq(combat.locked_target(FoundationSector.PLAYER), "")
+	_tap(viewport, harpoon.get_global_rect().get_center())
+	assert_eq(combat.locked_target(FoundationSector.PLAYER), monster)
+	assert_eq(combat.hull(monster), health, "first fallback touch must only select")
 	_tap(viewport, harpoon.get_global_rect().get_center())
 	assert_lt(combat.hull(monster), health, "real GUI harpoon must reduce authoritative monster HP")
 	var damaged_health := combat.hull(monster)
@@ -191,3 +199,47 @@ func test_viewport_monster_harpoon_and_restore() -> void:
 	if resumed_combat != null:
 		assert_eq(resumed_combat.hull(monster), damaged_health, "monster HP survives save/reload")
 	print("ACCEPTANCE_VIEWPORT_MONSTER_HARPOON_OK")
+
+
+func test_pre_monster_checkpoint_migrates_without_resetting_player() -> void:
+	var viewport := _viewport()
+	var scene := _boot(viewport)
+	await get_tree().process_frame
+	scene.request_checkpoint()
+	await get_tree().process_frame
+	var service := SaveService.new(_directory)
+	var loaded := service.load()
+	assert_eq(loaded["status"], SaveService.OK_STATUS)
+	if loaded["status"] != SaveService.OK_STATUS:
+		return
+	var dto: Dictionary = loaded["snapshot"]
+	var state: Dictionary = dto["authoritative_state"]
+	var ids := ["entity.foundation_monster", "entity.outer_monster"]
+	# Construct the exact pre-encounter roster shape, not an empty save.
+	var combat: Dictionary = state["combat"]
+	combat["combatants"] = combat["combatants"].filter(func(row: Dictionary) -> bool: return row["entity_id"] not in ids)
+	var index: Dictionary = state["entity_index"]
+	index["records"] = index["records"].filter(func(row: Dictionary) -> bool: return row["instance_id"] not in ids)
+	var active: Dictionary = state["sector_world"]["active_runtime"]
+	active["entities"] = active["entities"].filter(func(row: Dictionary) -> bool: return row["entity_id"] not in ids)
+	var relations: Dictionary = state["relations"]
+	relations["relations"] = relations["relations"].filter(func(row: Dictionary) -> bool: return row["a"] != "faction.monster" and row["b"] != "faction.monster")
+	assert_eq(combat["combatants"].size(), 2)
+	assert_eq(index["records"].size(), 2)
+	var inventory: Dictionary = state["progression"].duplicate(true)
+	var before_pos := (scene.get_node("ShipMotor") as ShipMotor).global_position
+	scene.free()
+	service.mark_dirty()
+	assert_eq(service.save_if_dirty(dto)["status"], SaveService.OK_STATUS)
+	var resumed := _boot(viewport)
+	assert_not_null(resumed.active_sector())
+	if resumed.active_sector() == null:
+		return
+	var restored: CombatAuthority = resumed.get("_combat")
+	assert_true(restored.is_alive(ids[0]))
+	assert_true(restored.has_combatant(ids[1]))
+	assert_eq(restored.hull(FoundationSector.PLAYER), 100.0)
+	assert_lt((resumed.get_node("ShipMotor") as ShipMotor).global_position.distance_to(before_pos), 0.1)
+	var loot: LootAuthority = resumed.get("_loot")
+	assert_eq(loot.inventory_state().progression_snapshot(), inventory)
+	print("ACCEPTANCE_PRE_MONSTER_SAVE_MIGRATION_OK")

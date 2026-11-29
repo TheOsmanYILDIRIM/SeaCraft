@@ -28,6 +28,7 @@ jobs:
           - {profile: explorer, seed: 505}
           - {profile: duelist, seed: 606}
           - {profile: reckless, seed: 707}
+          - {profile: monster, seed: 808}
     steps:
       - uses: actions/checkout@v4
       - name: Install pinned Godot and renderer dependencies
