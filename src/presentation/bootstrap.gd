@@ -48,6 +48,7 @@ var _target_ring: Line2D
 var _monster_marker: Node2D
 var _monster_ring: Line2D
 var _fire_control: CombatFireButton
+var _v65_dock: V65CombatDock
 var _npc_motor: ShipMotor
 var _npc_brain: NpcBrain
 var _npc_presenter: NpcStatePresenter
@@ -724,8 +725,11 @@ func _setup_combat(sector: SectorRuntime) -> void:
 		button.pressed.connect(_on_core_pressed.bind(button, str(spec[0]), str(spec[1]), str(spec[2])))
 		$UI.add_child(button)
 		_core_buttons.append(button)
+	_v65_dock = V65CombatDock.new()
+	_v65_dock.configure($UI, _fire_control, _harpoon_control, _pickup_control, _core_buttons, input.reset_touch)
 	get_viewport().size_changed.connect(_layout_fire_control)
 	_layout_fire_control()
+	_refresh_v65_dock()
 	_combat.hull_damaged.connect(_on_hull_damaged)
 	_combat.ship_sunk.connect(_on_ship_sunk)
 	_combat.monster_defeated.connect(_on_monster_defeated)
@@ -830,21 +834,30 @@ func _layout_fire_control() -> void:
 		if pixels.has_area():
 			pixels.position -= window.position
 			safe = safe.intersection(SafeAreaMath.display_safe_area_to_logical(Rect2(pixels), Vector2(1280, 720), Vector2(window.size)))
-	_fire_control.position = safe.end - _fire_control.size - Vector2(36.0, 36.0)
-	if _harpoon_control != null:
-		_harpoon_control.position = Vector2(_fire_control.position.x - _harpoon_control.size.x - 28.0, _fire_control.position.y)
-	if _pickup_control != null:
-		var right_edge := _harpoon_control.position.x if _harpoon_control != null else _fire_control.position.x
-		_pickup_control.position = Vector2(right_edge - _pickup_control.size.x - 28.0, _fire_control.position.y)
-	for index in _core_buttons.size():
-		var button := _core_buttons[index]
-		button.position = Vector2(safe.position.x + 24.0 + float(index % 2) * 134.0, safe.end.y - 32.0 - (floorf(float(index) * 0.5) + 1.0) * 70.0)
+	var touch := 88.0
+	if OS.has_feature("android"):
+		var pixels := Vector2(DisplayServer.window_get_size())
+		var logical := get_viewport_rect().size
+		var device_scale := minf(pixels.x / maxf(logical.x, 1.0), pixels.y / maxf(logical.y, 1.0))
+		touch = maxf(88.0, 44.0 / maxf(device_scale, 0.01))
+	if is_instance_valid(_v65_dock):
+		_v65_dock.layout(safe, touch)
+
+
+func _refresh_v65_dock() -> void:
+	if not is_instance_valid(_v65_dock) or _combat == null:
+		return
+	var modal_open := _world_map_open or _market_open or (_lan_menu != null and _lan_menu.visible)
+	_v65_dock.refresh(_combat.selected_ammo_id(FoundationSector.PLAYER), modal_open, not _nearby_drop_id.is_empty())
 
 
 func _on_core_pressed(button: CombatFireButton, label: String, kind: String, id: String) -> void:
 	var target := _combat.locked_target(FoundationSector.PLAYER) if kind == CombatAuthority.BOARD else id
 	var result := _combat.transact(FoundationSector.PLAYER, CombatAuthority.intent(kind, target))
 	_show_core_feedback(button, label, bool(result["success"]))
+	if kind == CombatAuthority.AMMO_SELECT and is_instance_valid(_v65_dock):
+		_refresh_v65_dock()
+		_show_core_feedback(_v65_dock.ammo_button, "Mühimmat", bool(result["success"]))
 	if result["accepted"]:
 		_save_service.mark_dirty()
 
@@ -990,6 +1003,7 @@ func _refresh_loot_control() -> void:
 		_nearby_drop_id = _world_objects.nearest_pickup(FoundationSector.PLAYER)
 	_pickup_control.visible = not _nearby_drop_id.is_empty()
 	_pickup_control.disabled = _nearby_drop_id.is_empty()
+	_refresh_v65_dock()
 
 
 func _sync_loot_marker_from_state() -> void:
@@ -1040,6 +1054,7 @@ func _block_boot(reason: Dictionary) -> void:
 
 func _process(_delta: float) -> void:
 	_refresh_lan_ui()
+	_refresh_v65_dock()
 	_refresh_helm()
 	if _save_service.is_dirty() and Time.get_ticks_msec() - _last_attempt_ms >= CHECKPOINT_INTERVAL_MS:
 		_flush_checkpoint()

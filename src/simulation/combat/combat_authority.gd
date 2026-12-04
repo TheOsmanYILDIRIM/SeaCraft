@@ -800,6 +800,12 @@ func _apply_status(actor_id: String, actor: CombatantState, id: String, source: 
 	actor.statuses[id] = {"stacks": mini(int(previous.get("stacks", 0)) + 1, int(profile["max_stacks"])), "expires": _tick + int(profile["duration"]), "source": source}
 
 
+## Read-only HUD adapter. No tactical scan or checkpoint mutation.
+func selected_ammo_id(actor_id: String) -> String:
+	var actor: CombatantState = _roster.get(actor_id)
+	return actor.selected_ammo if actor != null else ""
+
+
 func snapshot_state() -> Dictionary:
 	var combatants: Array = []
 	var ids: Array = _roster.keys()
